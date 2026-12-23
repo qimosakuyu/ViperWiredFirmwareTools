@@ -1,0 +1,88 @@
+/* Razer Viper Wired (0078, v1.07.01_r1, NXP LPC Cortex-M0+ + PMW3389 16K)
+ * 0B:86 PMW3389 Live SPI Hook + 16-Slot RAM Table (Tail-Appended @ 0x2000D180)
+ * Compiled with arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -Os -Wall -Wextra -Werror
+ */
+#include <stdint.h>
+
+#define PKT_BUF          ((volatile uint8_t *)0x04000AB0U)
+#define STOCK_0B_HANDLER ((void (*)(void))(0x2000A2A8U | 1U))
+#define STOCK_SPI_READ   ((uint32_t (*)(uint32_t))(0x2000B268U | 1U))
+#define STOCK_SPI_WRITE  ((void (*)(uint32_t, uint32_t))(0x2000B2FCU | 1U))
+
+#define PERSIST_RAM      ((volatile uint32_t *)0x04007B00U)
+#define PERSIST_MAGIC1   0x56503738U  /* "VP78" */
+#define PERSIST_MAGIC2   0xA9AFC8C7U
+#define PERSIST_MAX      16U
+
+__attribute__((section(".text.entry"), noinline, used))
+void viper0078_0b86_overlay(void) {
+    volatile uint8_t *pkt = PKT_BUF;
+    if (pkt[6] != 0x0BU || pkt[7] != 0x86U) {
+        STOCK_0B_HANDLER();
+        return;
+    }
+
+    uint8_t op = pkt[8];
+    uint8_t bank = pkt[9];
+    uint8_t reg = pkt[10];
+    uint8_t val = pkt[11];
+
+    if (pkt[5] != 4U || op < 1U || op > 4U) {
+        pkt[0] = 5U;
+        return;
+    }
+
+    volatile uint32_t *ram = PERSIST_RAM;
+    uint32_t cnt = (ram[0] == PERSIST_MAGIC1 && ram[1] == PERSIST_MAGIC2 && ram[2] <= PERSIST_MAX) ? ram[2] : 0U;
+
+    if (op >= 3U) {
+        if (op == 3U) {
+            ram[0] = PERSIST_MAGIC1;
+            ram[1] = PERSIST_MAGIC2;
+            ram[2] = 0U;
+            cnt = 0U;
+        }
+        bank = 0U;
+        reg = 0U;
+        val = (uint8_t)cnt;
+        goto reply_ok;
+    }
+
+    /* PMW3389 is single-page (bank must be 0, reg < 0x7F) */
+    if (bank != 0U || reg >= 0x7FU || (op == 2U && val != 0U)) {
+        pkt[0] = 5U;
+        return;
+    }
+
+    uint32_t key = ((uint32_t)reg << 8);
+    uint32_t slot = cnt;
+    if (op == 1U) {
+        for (uint32_t i = 0U; i < cnt; i++) {
+            if ((ram[3U + i] & 0xFFFF00U) == key) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot >= PERSIST_MAX) {
+            pkt[0] = 3U;
+            pkt[8] = 0xEEU;
+            return;
+        }
+        STOCK_SPI_WRITE(reg, val);
+    }
+
+    uint8_t got = (uint8_t)STOCK_SPI_READ(reg);
+    if (op == 1U) {
+        ram[0] = PERSIST_MAGIC1;
+        ram[1] = PERSIST_MAGIC2;
+        ram[3U + slot] = key | (uint32_t)val;
+        if (slot == cnt) ram[2] = cnt + 1U;
+    }
+    val = got;
+
+reply_ok:
+    pkt[8] = 0xAAU;
+    pkt[9] = bank;
+    pkt[10] = reg;
+    pkt[11] = val;
+}
