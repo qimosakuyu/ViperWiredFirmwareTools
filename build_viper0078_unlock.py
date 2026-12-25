@@ -133,8 +133,9 @@ def decode_ihex(entries: dict[str, dict], prefix: str) -> bytes:
             break
     assert chunks, f"Empty IHEX image for prefix {prefix}"
     lo = min(chunks)
+    assert lo == BASE, f"Unexpected IHEX base address: 0x{lo:08X}"
     hi = max(a + len(p) for a, p in chunks.items())
-    out = bytearray(hi - lo)
+    out = bytearray(b"\xFF" * (hi - lo))
     for a, p in chunks.items():
         out[a - lo : a - lo + len(p)] = p
     return bytes(out)
@@ -162,6 +163,9 @@ def encode_ihex_lines(fw: bytes, base_va: int = BASE, start_addr: int = 0x200000
 
 def load_stock_fw(official_exe: Path) -> bytes:
     raw = official_exe.read_bytes()
+    actual_sha = hashlib.sha256(raw).hexdigest().lower()
+    if actual_sha != EXPECTED_OFFICIAL_EXE_SHA256:
+        raise ValueError(f"Official EXE SHA-256 mismatch: {actual_sha} != {EXPECTED_OFFICIAL_EXE_SHA256}")
     zf = zipfile.ZipFile(io.BytesIO(raw[ZIP_START_OFFSET:]), "r")
     assert zf.testzip() is None, "Official SFX ZIP CRC check failed"
     ents = parse_dotnet_resources(zf.read("DeviceUpdater.resources"))
@@ -310,6 +314,7 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
     sfx_mut = bytearray(raw[:ZIP_START_OFFSET])
     pe_off, = struct.unpack_from("<I", sfx_mut, 0x3C)
     opt_magic, = struct.unpack_from("<H", sfx_mut, pe_off + 24)
+    assert opt_magic in (0x10B, 0x20B), f"Unsupported PE optional magic: 0x{opt_magic:X}"
     dd_off = pe_off + 24 + (96 if opt_magic == 0x10B else 112)
     struct.pack_into("<II", sfx_mut, dd_off + 32, 0, 0)
     final_exe = bytearray(sfx_mut) + zip_bytes
@@ -325,6 +330,7 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
             os.fsync(f.fileno())
         rb = tmp_out.read_bytes()
         assert _calc_pe_checksum(rb) == struct.unpack_from("<I", rb, csum_off)[0]
+        assert struct.unpack_from("<II", rb, dd_off + 32) == (0, 0)
         rb_zip = zipfile.ZipFile(io.BytesIO(rb[ZIP_START_OFFSET:]), "r")
         assert rb_zip.testzip() is None
         rb_ent = parse_dotnet_resources(rb_zip.read("DeviceUpdater.resources"))
