@@ -1,5 +1,5 @@
 /* Razer Viper Wired (0078, v1.07.01_r1, NXP LPC Cortex-M0+ + PMW3389 16K)
- * 0B:86 PMW3389 Live SPI Hook + 16-Slot RAM Table (Tail-Appended @ 0x2000D180)
+ * 0B:86 PMW3389 Live SPI Hook + 16-Slot RAM-Only Table (Tail-Appended @ 0x2000D180; no post-INIT auto-replay)
  * Compiled with arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -Os -Wall -Wextra -Werror
  */
 #include <stdint.h>
@@ -73,8 +73,8 @@ void viper0078_0b86_overlay(void) {
     }
 
     uint8_t got = (uint8_t)STOCK_SPI_READ(reg);
-    if (op == 1U) {
-        ram[3U + slot] = key | (uint32_t)val;
+    if (op == 1U && got == val) {
+        ram[3U + slot] = key | (uint32_t)got;
         if (slot == cnt) ram[2] = cnt + 1U;
         __asm__ volatile("" ::: "memory");
         ram[0] = PERSIST_MAGIC1;
