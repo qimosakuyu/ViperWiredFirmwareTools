@@ -24,11 +24,6 @@ def load_stock() -> bytes:
     env_p = os.environ.get("VIPER0078_STOCK")
     if env_p and Path(env_p).is_file():
         return bv.load_stock_fw(Path(env_p))
-    default_p = Path(
-        r"C:\Users\Administrator\Downloads\ViperV4Pro_00E600E5_FirmwareUpdater_v1.04.01等13项文件\Viper_Mouse_FirmwareUpdater_v1.07.01_r1.exe"
-    )
-    if default_p.is_file():
-        return bv.load_stock_fw(default_p)
     raise FileNotFoundError("Set VIPER0078_STOCK to stock Viper_Mouse_FirmwareUpdater_v1.07.01_r1.exe")
 
 

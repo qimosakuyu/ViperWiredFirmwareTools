@@ -37,9 +37,10 @@ void viper0078_0b86_overlay(void) {
 
     if (op >= 3U) {
         if (op == 3U) {
+            ram[2] = 0U;
+            __asm__ volatile("" ::: "memory");
             ram[0] = PERSIST_MAGIC1;
             ram[1] = PERSIST_MAGIC2;
-            ram[2] = 0U;
             cnt = 0U;
         }
         bank = 0U;
@@ -73,10 +74,11 @@ void viper0078_0b86_overlay(void) {
 
     uint8_t got = (uint8_t)STOCK_SPI_READ(reg);
     if (op == 1U) {
-        ram[0] = PERSIST_MAGIC1;
-        ram[1] = PERSIST_MAGIC2;
         ram[3U + slot] = key | (uint32_t)val;
         if (slot == cnt) ram[2] = cnt + 1U;
+        __asm__ volatile("" ::: "memory");
+        ram[0] = PERSIST_MAGIC1;
+        ram[1] = PERSIST_MAGIC2;
     }
     val = got;
 

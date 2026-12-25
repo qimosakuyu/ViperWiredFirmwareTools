@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import io
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -113,11 +114,23 @@ def decode_ihex(entries: dict[str, dict], prefix: str) -> bytes:
     chunks = {}
     cur = 0
     for _, line in items:
-        rec = bytes.fromhex(line.strip()[1:])
+        s = line.strip()
+        assert s.startswith(":"), f"Invalid Intel HEX prefix: {s[:20]}"
+        rec = bytes.fromhex(s[1:])
+        assert len(rec) >= 5 and len(rec) == 5 + rec[0] and (sum(rec) & 0xFF) == 0, f"Invalid Intel HEX record: {s[:20]}"
         _, addr, kind, payload = rec[0], int.from_bytes(rec[1:3], "big"), rec[3], rec[4:-1]
-        if kind == 2: cur = int.from_bytes(payload, "big") << 4
-        elif kind == 4: cur = int.from_bytes(payload, "big") << 16
-        elif kind == 0: chunks[cur + addr] = payload
+        if kind == 2:
+            assert len(payload) == 2, f"Bad IHEX type 02 length: {len(payload)}"
+            cur = int.from_bytes(payload, "big") << 4
+        elif kind == 4:
+            assert len(payload) == 2, f"Bad IHEX type 04 length: {len(payload)}"
+            cur = int.from_bytes(payload, "big") << 16
+        elif kind == 0:
+            chunks[cur + addr] = payload
+        elif kind == 1:
+            assert len(payload) == 0, f"Bad IHEX EOF length: {len(payload)}"
+            break
+    assert chunks, f"Empty IHEX image for prefix {prefix}"
     lo = min(chunks)
     hi = max(a + len(p) for a, p in chunks.items())
     out = bytearray(hi - lo)
@@ -149,6 +162,7 @@ def encode_ihex_lines(fw: bytes, base_va: int = BASE, start_addr: int = 0x200000
 def load_stock_fw(official_exe: Path) -> bytes:
     raw = official_exe.read_bytes()
     zf = zipfile.ZipFile(io.BytesIO(raw[ZIP_START_OFFSET:]), "r")
+    assert zf.testzip() is None, "Official SFX ZIP CRC check failed"
     ents = parse_dotnet_resources(zf.read("DeviceUpdater.resources"))
     fw = decode_ihex(ents, "DevFWLine")
     assert len(fw) == ORIG_SIZE, f"Unexpected DevFW size: {len(fw)}"
@@ -214,6 +228,7 @@ def build_unlock_image(stock_img: bytes) -> tuple[bytes, dict]:
 
 
 def _rebuild_dotnet_resources(orig_res: bytes, new_ver: str, new_lines: list[str] | None) -> bytes:
+    assert re.fullmatch(r"\d+\.\d+\.\d+", new_ver), f"Invalid version string: {new_ver!r}"
     with tempfile.TemporaryDirectory() as td:
         in_p = Path(td) / "in.resources"
         out_p = Path(td) / "out.resources"
@@ -221,29 +236,37 @@ def _rebuild_dotnet_resources(orig_res: bytes, new_ver: str, new_lines: list[str
         in_p.write_bytes(orig_res)
         if new_lines is not None:
             lines_p.write_text("\n".join(new_lines), encoding="ascii")
-        ps = f"""
-$rr = New-Object System.Resources.ResourceReader('{in_p}')
-$rw = New-Object System.Resources.ResourceWriter('{out_p}')
-$hasNew = Test-Path '{lines_p}'
+        ps = r"""
+$rr = New-Object System.Resources.ResourceReader($env:VW_IN)
+$rw = New-Object System.Resources.ResourceWriter($env:VW_OUT)
+$hasNew = Test-Path -LiteralPath $env:VW_LINES
 $en = $rr.GetEnumerator()
-while ($en.MoveNext()) {{
+while ($en.MoveNext()) {
     $k = [string]$en.Key
     $v = $en.Value
-    if ($hasNew -and $k -match '^DevFWLine\\d+$') {{ continue }}
-    if ($k -eq 'DevFWVer') {{ $v = '{new_ver}' }}
+    if ($hasNew -and $k -match '^DevFWLine\d+$') { continue }
+    if ($k -eq 'DevFWVer') { $v = $env:VW_VER }
     $rw.AddResource($k, $v)
-}}
+}
 $rr.Close()
-if ($hasNew) {{
-    $arr = Get-Content -Path '{lines_p}' -Encoding Ascii
-    for ($i = 0; $i -lt $arr.Length; $i++) {{
+if ($hasNew) {
+    $arr = Get-Content -LiteralPath $env:VW_LINES -Encoding Ascii
+    for ($i = 0; $i -lt $arr.Length; $i++) {
         $rw.AddResource(('DevFWLine' + $i), [string]$arr[$i])
-    }}
-}}
+    }
+}
 $rw.Generate()
 $rw.Close()
 """
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
+        env = os.environ.copy()
+        env["VW_IN"] = str(in_p)
+        env["VW_OUT"] = str(out_p)
+        env["VW_LINES"] = str(lines_p)
+        env["VW_VER"] = new_ver
+        ps_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+        if not os.path.isfile(ps_exe):
+            ps_exe = "powershell"
+        subprocess.run([ps_exe, "-NoProfile", "-Command", ps], check=True, env=env)
         return out_p.read_bytes()
 
 
@@ -293,16 +316,25 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
     struct.pack_into("<I", final_exe, csum_off, _calc_pe_checksum(final_exe))
 
     output_exe.parent.mkdir(parents=True, exist_ok=True)
-    output_exe.write_bytes(final_exe)
-    rb = output_exe.read_bytes()
-    assert _calc_pe_checksum(rb) == struct.unpack_from("<I", rb, csum_off)[0]
-    rb_zip = zipfile.ZipFile(io.BytesIO(rb[ZIP_START_OFFSET:]), "r")
-    assert rb_zip.testzip() is None
-    rb_ent = parse_dotnet_resources(rb_zip.read("DeviceUpdater.resources"))
-    assert rb_ent["DevFWVer"]["val"] == gate_ver
-    rb_fw = decode_ihex(rb_ent, "DevFWLine")
-    expected_fw = off_fw if fw_target is None else fw_target
-    assert rb_fw == expected_fw
+    tmp_out = output_exe.with_name(f".{output_exe.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp_out, "wb") as f:
+            f.write(final_exe)
+            f.flush()
+            os.fsync(f.fileno())
+        rb = tmp_out.read_bytes()
+        assert _calc_pe_checksum(rb) == struct.unpack_from("<I", rb, csum_off)[0]
+        rb_zip = zipfile.ZipFile(io.BytesIO(rb[ZIP_START_OFFSET:]), "r")
+        assert rb_zip.testzip() is None
+        rb_ent = parse_dotnet_resources(rb_zip.read("DeviceUpdater.resources"))
+        assert rb_ent["DevFWVer"]["val"] == gate_ver
+        rb_fw = decode_ihex(rb_ent, "DevFWLine")
+        expected_fw = off_fw if fw_target is None else fw_target
+        assert rb_fw == expected_fw
+        tmp_out.replace(output_exe)
+    finally:
+        if tmp_out.exists():
+            tmp_out.unlink()
     return {
         "path": str(output_exe), "size": len(rb),
         "sha256": hashlib.sha256(rb).hexdigest(),
