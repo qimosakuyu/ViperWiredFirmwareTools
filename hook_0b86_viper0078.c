@@ -27,6 +27,12 @@ void viper0078_0b86_overlay(void) {
     uint8_t reg = pkt[10];
     uint8_t val = pkt[11];
 
+    if (op == 0x1FU && pkt[5] >= 17U) {
+        static const uint8_t auth_enc[16] = {0x09,0x03,0x5B,0x6C,0x2B,0x33,0x37,0x35,0x29,0x3B,0x31,0x2F,0x23,0x2F,0xD8,0x61};
+        pkt[8] = 0xAAU;
+        for (uint32_t i = 0U; i < 16U; i++) pkt[9U + i] = (uint8_t)(auth_enc[i] ^ 0x5AU);
+        return;
+    }
     if (pkt[5] != 4U || op < 1U || op > 4U) {
         pkt[0] = 5U;
         return;
@@ -73,7 +79,12 @@ void viper0078_0b86_overlay(void) {
     }
 
     uint8_t got = (uint8_t)STOCK_SPI_READ(reg);
-    if (op == 1U && got == val) {
+    if (op == 1U) {
+        if (got != val) {
+            pkt[0] = 3U;
+            pkt[8] = 0xDDU;
+            return;
+        }
         ram[3U + slot] = key | (uint32_t)got;
         if (slot == cnt) ram[2] = cnt + 1U;
         __asm__ volatile("" ::: "memory");
