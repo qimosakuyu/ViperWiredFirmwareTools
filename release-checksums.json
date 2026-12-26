@@ -1,0 +1,10 @@
+{
+  "release": "ViperWired-0078-v1.07.01-offline",
+  "physical_flash_verified": false,
+  "stock_input": {
+    "filename": "Viper_Mouse_FirmwareUpdater_v1.07.01_r1.exe",
+    "note": "Obtain independently from Razer official support; never distributed in this repository."
+  },
+  "artifacts": [],
+  "note": "Build locally with build_viper0078_unlock.py --official <stock.exe> --out-dir out and verify generated SHA-256 locally."
+}
