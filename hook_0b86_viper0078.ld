@@ -12,6 +12,8 @@ SECTIONS
         *(.rodata*)
     } > TAIL
 
+    ASSERT(SIZEOF(.data) == 0 && SIZEOF(.bss) == 0, "no .data/.bss")
+
     /DISCARD/ :
     {
         *(.ARM.exidx*)
