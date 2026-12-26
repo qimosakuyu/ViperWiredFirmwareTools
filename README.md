@@ -24,3 +24,8 @@ python test_viper0078_unlock.py
 # 2. 离线合成解锁升级包与原厂回滚包（严格只读官方原版更新器）
 python build_viper0078_unlock.py --official "path\to\Viper_Mouse_FirmwareUpdater_v1.07.01_r1.exe" --out-dir out
 ```
+
+## 配套驱动与免责声明 / Companion Driver & Disclaimer
+
+- **配套轻量驱动**：刷写完成后请使用 [RazerConfig](https://github.com/qimosakuyu/RazerConfig)（刷新后自动识别初代毒蝰 PMW3389 `0x0078` 并开放对应底层选项）；操作前请完全退出雷云（Razer Synapse）。
+- **非官方与风险自担**：本项目为独立社区开源研究工具，与 Razer Inc. 及 PixArt Imaging 无任何隶属、授权或背书关系。本工具依据 [LICENSE](LICENSE) 按「现状」（AS IS）提供，不附带任何明示或默示担保；刷写实验性固件存在变砖、失保与异常风险，一切后果由使用者自行承担。
