@@ -177,13 +177,42 @@ def load_stock_fw(official_exe: Path) -> bytes:
 
 
 def _find_tool(name: str) -> str:
+    if name == "arm-none-eabi-gcc":
+        env_gcc = os.environ.get("ARM_NONE_EABI_GCC")
+        if env_gcc and Path(env_gcc).is_file():
+            return env_gcc
+    env_dir = os.environ.get("ARM_GCC_DIR")
+    if env_dir:
+        base = Path(env_dir)
+        for cand in (base / name, base / f"{name}.exe", base / "bin" / name, base / "bin" / f"{name}.exe"):
+            if cand.is_file():
+                return str(cand)
     hit = shutil.which(name)
     if hit:
         return hit
-    cand = Path(r"C:\Tools\xpack-arm-none-eabi-gcc-14.2.1-1.1\bin") / f"{name}.exe"
-    if cand.is_file():
-        return str(cand)
-    raise FileNotFoundError(f"Tool not found: {name}")
+    if os.name == "nt":
+        roots = [
+            Path(p)
+            for p in (
+                os.environ.get("ProgramFiles(x86)"),
+                os.environ.get("ProgramFiles"),
+                os.environ.get("SystemDrive", "C:") + "/Tools",
+            )
+            if p
+        ]
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for pat in (
+                f"Arm GNU Toolchain arm-none-eabi/*/bin/{name}.exe",
+                f"xpack-arm-none-eabi-gcc*/bin/{name}.exe",
+            ):
+                for cand in sorted(root.glob(pat), reverse=True):
+                    if cand.is_file():
+                        return str(cand)
+    raise FileNotFoundError(
+        f"Tool not found: {name}. Install Arm GNU Toolchain on PATH or set ARM_GCC_DIR / ARM_NONE_EABI_GCC."
+    )
 
 
 def compile_hook() -> bytes:
