@@ -25,6 +25,13 @@ python test_viper0078_unlock.py
 python build_viper0078_unlock.py --official "path\to\Viper_Mouse_FirmwareUpdater_v1.07.01_r1.exe" --out-dir out
 ```
 
+## 产物校验和（SHA-256）
+
+- 解锁包：`ViperWired_0078_Unlock_v1.99.00.exe`（`10993303` B，`DevFWLineNum = 3383`）
+  SHA-256: `91c782c70103101d7e0a256bcb4d0d25791890a2fafa5c419038d97d69120e25`
+- 回滚包：`ViperWired_0078_Rollback_v1.07.01.exe`（`10992606` B）
+  SHA-256: `ad7ea213142a68452f6981b8fc53d245da356c825c956a9ee6a7cbad6b1b5bfc`
+
 ## 配套驱动 / Companion Driver
 
 - **配套轻量驱动**：刷写完成后请使用 [RazerConfig](https://github.com/qimosakuyu/RazerConfig)（刷新后自动识别初代毒蝰 PMW3389 `0x0078` 并开放对应底层选项）；操作前请完全退出雷云（Razer Synapse）。

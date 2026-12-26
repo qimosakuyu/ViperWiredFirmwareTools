@@ -107,6 +107,8 @@ def parse_dotnet_resources(data: bytes) -> dict[str, dict]:
                 shift += 7
             val = data[dp : dp + slen].decode("utf-8")
             entries[name] = {"val": val, "str_offset": dp, "str_len": slen}
+        elif tcode == 8:
+            entries[name] = {"val": struct.unpack_from("<i", data, dp)[0]}
     return entries
 
 
@@ -249,7 +251,7 @@ $en = $rr.GetEnumerator()
 while ($en.MoveNext()) {
     $k = [string]$en.Key
     $v = $en.Value
-    if ($hasNew -and $k -match '^DevFWLine\d+$') { continue }
+    if ($hasNew -and ($k -match '^DevFWLine\d+$' -or $k -eq 'DevFWLineNum')) { continue }
     if ($k -eq 'DevFWVer') { $v = $env:VW_VER }
     $rw.AddResource($k, $v)
 }
@@ -259,6 +261,7 @@ if ($hasNew) {
     for ($i = 0; $i -lt $arr.Length; $i++) {
         $rw.AddResource(('DevFWLine' + $i), [string]$arr[$i])
     }
+    $rw.AddResource('DevFWLineNum', [int]$arr.Length)
 }
 $rw.Generate()
 $rw.Close()
@@ -335,6 +338,9 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
         assert rb_zip.testzip() is None
         rb_ent = parse_dotnet_resources(rb_zip.read("DeviceUpdater.resources"))
         assert rb_ent["DevFWVer"]["val"] == gate_ver
+        if new_lines is not None:
+            if rb_ent["DevFWLineNum"]["val"] != len(new_lines):
+                raise RuntimeError(f"DevFWLineNum mismatch: {rb_ent['DevFWLineNum']['val']} != {len(new_lines)}")
         rb_fw = decode_ihex(rb_ent, "DevFWLine")
         expected_fw = off_fw if fw_target is None else fw_target
         assert rb_fw == expected_fw

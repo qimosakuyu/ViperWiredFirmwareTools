@@ -1,10 +1,27 @@
 {
-  "release": "ViperWired-0078-v1.07.01-offline",
+  "release": "ViperWired-0078-v1.99.00-offline",
   "physical_flash_verified": false,
   "stock_input": {
     "filename": "Viper_Mouse_FirmwareUpdater_v1.07.01_r1.exe",
+    "bytes": 10979376,
+    "sha256": "6176814b9afdb66f1109aeec6d3c3bc2d1ffed949438558978e8356a14ce3195",
     "note": "Obtain independently from Razer official support; never distributed in this repository."
   },
-  "artifacts": [],
+  "artifacts": [
+    {
+      "role": "unlock",
+      "name": "ViperWired_0078_Unlock_v1.99.00.exe",
+      "bytes": 10993303,
+      "sha256": "91c782c70103101d7e0a256bcb4d0d25791890a2fafa5c419038d97d69120e25",
+      "dev_fw_line_num": 3383
+    },
+    {
+      "role": "rollback",
+      "name": "ViperWired_0078_Rollback_v1.07.01.exe",
+      "bytes": 10992606,
+      "sha256": "ad7ea213142a68452f6981b8fc53d245da356c825c956a9ee6a7cbad6b1b5bfc",
+      "dev_fw_line_num": 3354
+    }
+  ],
   "note": "Build locally with build_viper0078_unlock.py --official <stock.exe> --out-dir out and verify generated SHA-256 locally."
 }
