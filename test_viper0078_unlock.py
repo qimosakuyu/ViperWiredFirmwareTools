@@ -48,11 +48,12 @@ class Viper0078Harness:
         self.uc.mem_map(0x04000000, 0x10000)
         self.uc.mem_write(bv.BASE, img)
         self.sensor: dict[int, int] = {
-            0x11: 0x20,  # PMW3389 Config2 (Rest_En=1)
-            0x41: 0x00,  # PMW3389 Angle_Tune (0 deg)
-            0x42: 0x00,  # PMW3389 Angle_Snap (off)
-            0x63: 0x02,  # PMW3389 Lift_Config (LOD)
+            0x10: 0x20,  # PMW3389 Config2 (Rest_En=1, bit 5)
+            0x11: 0x00,  # PMW3389 Angle_Tune (0 deg)
+            0x42: 0x00,  # PMW3389 Angle_Snap (off, bit 7)
+            0x63: 0x02,  # PMW3389 Lift_Config (LOD 2mm)
         }
+        self.read_override: dict[int, int] = {}
         self.stock_0b_calls = 0
         self.uc.hook_add(UC_HOOK_CODE, self._on_code)
 
@@ -68,7 +69,8 @@ class Viper0078Harness:
             return
         if addr == bv.STOCK_SPI_READ:
             reg = uc.reg_read(UC_ARM_REG_R0) & 0xFF
-            uc.reg_write(UC_ARM_REG_R0, self.sensor.get(reg, 0))
+            val = self.read_override[reg] if reg in self.read_override else self.sensor.get(reg, 0)
+            uc.reg_write(UC_ARM_REG_R0, val)
             uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
             return
         if addr == bv.STOCK_0B_HANDLER:
@@ -98,17 +100,17 @@ def run_all() -> None:
 
     h = Viper0078Harness(patched)
 
-    # T01: PMW3389 Config2 (0x11) disable Rest_En + readback
-    r = h.send(0x0B, 0x86, bytes([1, 0x00, 0x11, 0x00]))
-    assert r[0] == 2 and r[8] == 0xAA and r[11] == 0x00 and h.sensor[0x11] == 0x00
-    ok("T01 0B:86 WRITE PMW3389 0x11 (Disable Rest)", "0x20 -> 0x00")
+    # T01: PMW3389 Config2 (0x10) disable Rest_En + readback
+    r = h.send(0x0B, 0x86, bytes([1, 0x00, 0x10, 0x00]))
+    assert r[0] == 2 and r[8] == 0xAA and r[11] == 0x00 and h.sensor[0x10] == 0x00
+    ok("T01 0B:86 WRITE PMW3389 0x10 Config2 (Disable Rest)", "0x20 -> 0x00")
 
-    # T02: PMW3389 Angle_Tune (0x41) hardware rotation compensation write & read
-    r = h.send(0x0B, 0x86, bytes([1, 0x00, 0x41, 0x04]))
-    assert r[0] == 2 and r[8] == 0xAA and r[11] == 0x04 and h.sensor[0x41] == 0x04
-    r = h.send(0x0B, 0x86, bytes([2, 0x00, 0x41, 0x00]))
+    # T02: PMW3389 Angle_Tune (0x11) hardware rotation compensation write & read
+    r = h.send(0x0B, 0x86, bytes([1, 0x00, 0x11, 0x04]))
+    assert r[0] == 2 and r[8] == 0xAA and r[11] == 0x04 and h.sensor[0x11] == 0x04
+    r = h.send(0x0B, 0x86, bytes([2, 0x00, 0x11, 0x00]))
     assert r[0] == 2 and r[8] == 0xAA and r[11] == 0x04
-    ok("T02 0B:86 WRITE/READ PMW3389 0x41 Angle_Tune", "0x04 (+4 deg) verified")
+    ok("T02 0B:86 WRITE/READ PMW3389 0x11 Angle_Tune", "0x04 (+4 deg) verified")
 
     # T03: op=4 QUERY count & op=3 CLEAR
     assert h.send(0x0B, 0x86, bytes([4, 0, 0, 0]))[11] == 2
@@ -140,6 +142,21 @@ def run_all() -> None:
     assert r81[0] == 2 and r81[8:10] == bytes([1, 99])
     assert r87[0] == 2 and r87[8:12] == bytes([1, 99, 0, 0])
     ok("T07 Internal FW version (00:81 / 00:87)", "reports v1.99.00 (01 63 00 00)")
+
+    # T08: op=0x1F Auth Fingerprint (modelId=0x36, author=qimosakuyu)
+    r_auth = h.send(0x0B, 0x86, bytes([0x1F]) + bytes(16), data_size=17)
+    assert r_auth[8] == 0xAA and r_auth[9:11] == b"SY" and r_auth[11] == 1 and r_auth[12] == 0x36
+    assert r_auth[13:23] == b"qimosakuyu"
+    ok("T08 0B:86 op=0x1F Auth Fingerprint", "SY v1 modelId=0x36 qimosakuyu")
+
+    # T09: op=1 readback mismatch returns status=3, 0xDD and does NOT pollute RAM table
+    assert h.send(0x0B, 0x86, bytes([3, 0, 0, 0]))[11] == 0
+    h.read_override[0x42] = 0x00
+    r_dd = h.send(0x0B, 0x86, bytes([1, 0x00, 0x42, 0x80]))
+    h.read_override.clear()
+    assert r_dd[0] == 3 and r_dd[8] == 0xDD
+    assert h.send(0x0B, 0x86, bytes([4, 0, 0, 0]))[11] == 0
+    ok("T09 0B:86 op=1 readback mismatch", "status=3, 0xDD, RAM count remains 0")
 
     print(f"\nALL {passed}/{passed} VIPER0078 UNLOCK TESTS PASSED! (hook={meta['hook_bytes']} B @ {meta['overlay_va']})")
 
