@@ -131,6 +131,14 @@ def run_all() -> None:
     assert h.send(0x0B, 0x86, bytes([1, 0x00, 0x11, 0x00]), bad_xor=True)[0] == 3
     ok("T05 Single-page bank!=0 / invalid / bad-XOR reject", "status=5 / status=3")
 
+    # T05a: op=0 (invalid) rejects with status=5
+    assert h.send(0x0B, 0x86, bytes([0, 0x00, 0x11, 0x00]))[0] == 5
+    ok("T05a op=0 invalid rejects", "status=5")
+
+    # T05b: op=5 (invalid) rejects with status=5
+    assert h.send(0x0B, 0x86, bytes([5, 0x00, 0x11, 0x00]))[0] == 5
+    ok("T05b op=5 invalid rejects", "status=5")
+
     # T06: Stock 0x0B passthrough
     h.send(0x0B, 0x01, bytes([0, 0, 0, 0]))
     assert h.stock_0b_calls == 1

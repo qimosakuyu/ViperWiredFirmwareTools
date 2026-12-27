@@ -37,6 +37,11 @@ void viper0078_0b86_overlay(void) {
         pkt[0] = 5U;
         return;
     }
+    /* 显式未对齐访问防护：确保后续 32 位访问地址对齐 */
+    if (((uintptr_t)pkt & 3U) != 0U) {
+        pkt[0] = 5U;
+        return;
+    }
 
     volatile uint32_t *ram = PERSIST_RAM;
     uint32_t cnt = (ram[0] == PERSIST_MAGIC1 && ram[1] == PERSIST_MAGIC2 && ram[2] <= PERSIST_MAX) ? ram[2] : 0U;

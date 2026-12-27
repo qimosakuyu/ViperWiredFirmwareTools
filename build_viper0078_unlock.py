@@ -59,55 +59,66 @@ def encode_bl(src: int, dst: int) -> bytes:
     return struct.pack("<HH", 0xF000 | (s << 10) | imm10, 0xD000 | (j1 << 13) | (j2 << 11) | imm11)
 
 
+def _read_7bit_int(data: bytes, pos: int) -> tuple[int, int]:
+    val = 0
+    shift = 0
+    while True:
+        if pos >= len(data):
+            raise ValueError("Truncated 7-bit integer")
+        b = data[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return val, pos
+        shift += 7
+        if shift > 35:
+            raise ValueError("7-bit integer overflow")
+
+
 def parse_dotnet_resources(data: bytes) -> dict[str, dict]:
+    if len(data) < 12:
+        raise ValueError("Truncated .resources stream")
     magic, = struct.unpack_from("<I", data, 0)
-    assert magic == 0xBEEFCACE
+    if magic != 0xBEEFCACE:
+        raise ValueError(f"Invalid .resources magic: 0x{magic:08X}")
     _, hdr_size = struct.unpack_from("<II", data, 4)
     pos = 12 + hdr_size
+    if pos + 12 > len(data):
+        raise ValueError("Truncated .resources header")
     _, num_res, num_types = struct.unpack_from("<III", data, pos)
+    if num_res > 10000 or num_types > 10000:
+        raise ValueError(f"Unreasonable .resources counts: num_res={num_res}, num_types={num_types}")
     pos += 12
     for _ in range(num_types):
-        n = 0; shift = 0
-        while True:
-            b = data[pos]; pos += 1
-            n |= (b & 0x7F) << shift
-            if not (b & 0x80): break
-            shift += 7
+        n, pos = _read_7bit_int(data, pos)
+        if pos + n > len(data):
+            raise ValueError("Truncated .resources type name")
         pos += n
     pos = (pos + 7) & ~7
     pos += 4 * num_res
+    if pos + 4 * num_res + 4 > len(data):
+        raise ValueError("Truncated .resources name table")
     name_offs = struct.unpack_from(f"<{num_res}I", data, pos)
     pos += 4 * num_res
     data_sec = struct.unpack_from("<I", data, pos)[0]
     name_sec = pos + 4
     entries = {}
     for noff in name_offs:
-        p = name_sec + noff
-        n = 0; shift = 0
-        while True:
-            b = data[p]; p += 1
-            n |= (b & 0x7F) << shift
-            if not (b & 0x80): break
-            shift += 7
+        n, p = _read_7bit_int(data, name_sec + noff)
+        if p + n + 4 > len(data):
+            raise ValueError("Truncated .resources entry name")
         name = data[p : p + n].decode("utf-16le")
         doff = struct.unpack_from("<I", data, p + n)[0]
-        dp = data_sec + doff
-        tcode = 0; shift = 0
-        while True:
-            b = data[dp]; dp += 1
-            tcode |= (b & 0x7F) << shift
-            if not (b & 0x80): break
-            shift += 7
+        tcode, dp = _read_7bit_int(data, data_sec + doff)
         if tcode == 1:
-            slen = 0; shift = 0
-            while True:
-                b = data[dp]; dp += 1
-                slen |= (b & 0x7F) << shift
-                if not (b & 0x80): break
-                shift += 7
+            slen, dp = _read_7bit_int(data, dp)
+            if dp + slen > len(data):
+                raise ValueError("Truncated .resources string value")
             val = data[dp : dp + slen].decode("utf-8")
             entries[name] = {"val": val, "str_offset": dp, "str_len": slen}
         elif tcode == 8:
+            if dp + 4 > len(data):
+                raise ValueError("Truncated .resources int32 value")
             entries[name] = {"val": struct.unpack_from("<i", data, dp)[0]}
     return entries
 
@@ -168,11 +179,18 @@ def load_stock_fw(official_exe: Path) -> bytes:
     actual_sha = hashlib.sha256(raw).hexdigest().lower()
     if actual_sha != EXPECTED_OFFICIAL_EXE_SHA256:
         raise ValueError(f"Official EXE SHA-256 mismatch: {actual_sha} != {EXPECTED_OFFICIAL_EXE_SHA256}")
-    zf = zipfile.ZipFile(io.BytesIO(raw[ZIP_START_OFFSET:]), "r")
-    assert zf.testzip() is None, "Official SFX ZIP CRC check failed"
-    ents = parse_dotnet_resources(zf.read("DeviceUpdater.resources"))
+    if raw[ZIP_START_OFFSET : ZIP_START_OFFSET + 4] != b"PK\x03\x04":
+        raise ValueError("SFX ZIP start signature mismatch")
+    with zipfile.ZipFile(io.BytesIO(raw[ZIP_START_OFFSET:]), "r") as zf:
+        assert zf.testzip() is None, "Official SFX ZIP CRC check failed"
+        ents = parse_dotnet_resources(zf.read("DeviceUpdater.resources"))
+    line_num = ents.get("DevFWLineNum", {}).get("val")
+    if line_num is None or not isinstance(line_num, int) or line_num <= 0:
+        raise ValueError(f"Invalid DevFWLineNum: {line_num!r}")
     fw = decode_ihex(ents, "DevFWLine")
     assert len(fw) == ORIG_SIZE, f"Unexpected DevFW size: {len(fw)}"
+    if line_num != len([k for k in ents if k.startswith("DevFWLine") and k[len("DevFWLine"):].isdigit()]):
+        raise ValueError(f"DevFWLineNum mismatch: {line_num} != actual IHEX line count")
     return fw
 
 
@@ -324,23 +342,25 @@ def _calc_pe_checksum(data: bytes) -> int:
 def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gate_ver: str) -> dict:
     assert official_exe.is_file() and official_exe.resolve() != output_exe.resolve()
     raw = official_exe.read_bytes()
-    old_zip = zipfile.ZipFile(io.BytesIO(raw[ZIP_START_OFFSET:]), "r")
-    res_bytes = old_zip.read("DeviceUpdater.resources")
-    entries = parse_dotnet_resources(res_bytes)
-    off_fw = decode_ihex(entries, "DevFWLine")
-    assert len(off_fw) == ORIG_SIZE
+    if raw[ZIP_START_OFFSET : ZIP_START_OFFSET + 4] != b"PK\x03\x04":
+        raise ValueError("SFX ZIP start signature mismatch")
+    with zipfile.ZipFile(io.BytesIO(raw[ZIP_START_OFFSET:]), "r") as old_zip:
+        res_bytes = old_zip.read("DeviceUpdater.resources")
+        entries = parse_dotnet_resources(res_bytes)
+        off_fw = decode_ihex(entries, "DevFWLine")
+        assert len(off_fw) == ORIG_SIZE
 
-    new_lines = encode_ihex_lines(fw_target) if fw_target is not None else None
-    new_res = _rebuild_dotnet_resources(res_bytes, gate_ver, new_lines)
+        new_lines = encode_ihex_lines(fw_target) if fw_target is not None else None
+        new_res = _rebuild_dotnet_resources(res_bytes, gate_ver, new_lines)
 
-    zbuf = io.BytesIO()
-    with zipfile.ZipFile(zbuf, "w") as nz:
-        for info in old_zip.infolist():
-            data = new_res if info.filename == "DeviceUpdater.resources" else old_zip.read(info.filename)
-            zi = zipfile.ZipInfo(filename=info.filename, date_time=info.date_time)
-            zi.compress_type = info.compress_type
-            zi.external_attr = info.external_attr
-            nz.writestr(zi, data, compress_type=info.compress_type)
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as nz:
+            for info in old_zip.infolist():
+                data = new_res if info.filename == "DeviceUpdater.resources" else old_zip.read(info.filename)
+                zi = zipfile.ZipInfo(filename=info.filename, date_time=info.date_time)
+                zi.compress_type = info.compress_type
+                zi.external_attr = info.external_attr
+                nz.writestr(zi, data, compress_type=info.compress_type)
     zip_bytes = zbuf.getvalue()
 
     sfx_mut = bytearray(raw[:ZIP_START_OFFSET])
@@ -363,9 +383,9 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
         rb = tmp_out.read_bytes()
         assert _calc_pe_checksum(rb) == struct.unpack_from("<I", rb, csum_off)[0]
         assert struct.unpack_from("<II", rb, dd_off + 32) == (0, 0)
-        rb_zip = zipfile.ZipFile(io.BytesIO(rb[ZIP_START_OFFSET:]), "r")
-        assert rb_zip.testzip() is None
-        rb_ent = parse_dotnet_resources(rb_zip.read("DeviceUpdater.resources"))
+        with zipfile.ZipFile(io.BytesIO(rb[ZIP_START_OFFSET:]), "r") as rb_zip:
+            assert rb_zip.testzip() is None
+            rb_ent = parse_dotnet_resources(rb_zip.read("DeviceUpdater.resources"))
         assert rb_ent["DevFWVer"]["val"] == gate_ver
         if new_lines is not None:
             if rb_ent["DevFWLineNum"]["val"] != len(new_lines):
@@ -375,7 +395,7 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
         assert rb_fw == expected_fw
         tmp_out.replace(output_exe)
     finally:
-        if tmp_out.exists():
+        if os.path.lexists(tmp_out):
             tmp_out.unlink()
     return {
         "path": str(output_exe), "size": len(rb),
