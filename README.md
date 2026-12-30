@@ -1,5 +1,9 @@
 # Viper Wired (0078) Firmware Tools
 
+> **2026-12-30 · 离线校验 / Offline only** · [本批文件与验证范围](OFFLINE.md) · [SHA-256](SHA256SUMS_OFFLINE.txt) · [JSON](offline-bundle.json)
+> 未做真机刷写、掉电或恢复验收。仓库不分发厂商二进制。 / No device or recovery test; no vendor binaries.
+
+
 > **高风险实验性固件工具 · 独立非官方项目 / Unofficial Research Project**
 > 本仓库遵守零厂商专有分发原则，**不分发**任何官方更新器 `.exe` 或专有固件二进制，仅提供原创开源源码、离线构建脚本与 Unicorn ARM 仿真测试。刷写非官方固件存在变砖与失保风险；当前实机刷写与降级恢复**未验证**（`physical_flash_verified: false`，未做真机实测），一切风险由使用者自行承担。
 

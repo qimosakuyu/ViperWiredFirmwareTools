@@ -1,4 +1,8 @@
 # ViperWiredFirmwareTools 初代毒蝰有线版（0078）离线固件工具箱
+
+> **2026-12-30 · 离线校验 / Offline only** · [本批文件与验证范围](OFFLINE.md) · [SHA-256](SHA256SUMS_OFFLINE.txt) · [JSON](offline-bundle.json)
+> 未做真机刷写、掉电或恢复验收。仓库不分发厂商二进制。 / No device or recovery test; no vendor binaries.
+
 > ViperWiredFirmwareTools — Razer Viper Wired (0078, PMW3389) Offline Firmware Unlock Toolkit
 
 ## 1. 硬件范围与安全边界 / Hardware Scope & Boundaries
