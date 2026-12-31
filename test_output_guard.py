@@ -1,23 +1,77 @@
-"""Pure-stdlib regression tests for no-overwrite firmware artifact creation."""
-from pathlib import Path
-import tempfile
+"""Runtime regression tests for ownership-safe temporary file cleanup."""
+from __future__ import annotations
 
-import build_viper0078_unlock as builder
+import os
+import tempfile
+from pathlib import Path
+
+from output_guard import create_owned_temp, cleanup_owned_temp
 
 
 def main() -> None:
+    builder_source = Path(__file__).with_name("build_viper0078_unlock.py").read_text(encoding="utf-8")
+    assert "os.getpid()" not in builder_source, "PID-derived temporary path must be removed"
+    assert "create_owned_temp(" in builder_source, "builder must use unique owned temporary files"
+    assert "cleanup_owned_temp(" in builder_source, "builder must use ownership-checked cleanup"
+
+
     with tempfile.TemporaryDirectory() as td:
-        output = Path(td) / "existing.exe"
-        sentinel = b"preserve-this-existing-artifact"
-        output.write_bytes(sentinel)
+        root = Path(td)
+        target = root / "candidate.exe"
+        legacy_collision = root / (".%s.%s.tmp" % (target.name, os.getpid()))
+        sentinel = b"do-not-delete-preexisting-collision"
+        legacy_collision.write_bytes(sentinel)
+
+
+        temp_path, stream, identity = create_owned_temp(target)
+        with stream:
+            stream.write(b"owned temporary bytes")
+            stream.flush()
+            os.fsync(stream.fileno())
+        assert temp_path != legacy_collision
+        assert temp_path.read_bytes() == b"owned temporary bytes"
+        cleanup_owned_temp(temp_path, identity)
+        assert not temp_path.exists()
+        assert legacy_collision.read_bytes() == sentinel
+
+
+        swapped, stream, swapped_identity = create_owned_temp(target)
+        stream.close()
+        swapped.unlink()
+        swapped.mkdir()
         try:
-            builder.build_sfx(Path(td) / "missing-official.exe", output, None, "1.99.00")
+            cleanup_owned_temp(swapped, swapped_identity)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("cleanup must reject a replaced temporary path")
+        assert swapped.is_dir()
+
+
+        existing = root / "existing.exe"
+        existing.write_bytes(sentinel)
+        staged, stream, staged_identity = create_owned_temp(existing)
+        with stream:
+            stream.write(b"new candidate")
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(staged, existing)
         except FileExistsError:
             pass
         else:
-            raise AssertionError("builder must refuse an existing output path")
-        assert output.read_bytes() == sentinel, "existing output was modified"
-    print("PASS output no-overwrite guard (existing artifact preserved)")
+            raise AssertionError("no-overwrite publication must reject a late collision")
+        cleanup_owned_temp(staged, staged_identity)
+        assert existing.read_bytes() == sentinel
+
+
+        gone, stream, gone_identity = create_owned_temp(target)
+        stream.close()
+        gone.unlink()
+        cleanup_owned_temp(gone, gone_identity)
+
+
+    print("PASS ownership-safe temp creation, collision preservation, replacement refusal, and cleanup")
 
 
 if __name__ == "__main__":

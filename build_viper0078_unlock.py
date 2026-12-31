@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+from output_guard import create_owned_temp, cleanup_owned_temp
 
 HERE = Path(__file__).resolve().parent
 
@@ -379,9 +380,9 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
     struct.pack_into("<I", final_exe, csum_off, _calc_pe_checksum(final_exe))
 
     output_exe.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = output_exe.with_name(f".{output_exe.name}.{os.getpid()}.tmp")
+    tmp_out, tmp_stream, tmp_identity = create_owned_temp(output_exe)
     try:
-        with open(tmp_out, "xb") as f:
+        with tmp_stream as f:
             f.write(final_exe)
             f.flush()
             os.fsync(f.fileno())
@@ -402,8 +403,7 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
         os.link(tmp_out, output_exe)
         tmp_out.unlink()
     finally:
-        if os.path.lexists(tmp_out):
-            tmp_out.unlink()
+        cleanup_owned_temp(tmp_out, tmp_identity)
     return {
         "path": str(output_exe), "size": len(rb),
         "sha256": hashlib.sha256(rb).hexdigest(),
