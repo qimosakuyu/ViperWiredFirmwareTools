@@ -455,6 +455,8 @@ def main() -> None:
         r_roll = build_sfx(official_exe, staged_r, None, ROLLBACK_GATE_VER)
         publish_output_pair([staged_u, staged_r], [out_u, out_r],
                              out_dir / f"{out_u.stem}-build-complete.json")
+    r_unlock["path"] = str(out_u)
+    r_roll["path"] = str(out_r)
     print("UNLOCK  :", r_unlock)
     print("ROLLBACK:", r_roll)
     print("VIPER0078_UNLOCK_EXE_VERIFIED_OK")
