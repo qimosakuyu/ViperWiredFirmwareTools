@@ -17,5 +17,5 @@
 
 1. 离线运行仿真回归：`python test_viper0078_unlock.py`（需自备官方基线更新器路径 via `VIPER0078_STOCK`）。
 2. 离线合成解锁包与回滚包：`python build_viper0078_unlock.py --official "path\to\Viper_Mouse_FirmwareUpdater_v1.07.01_r1.exe" --out-dir out`
-3. 配套驱动：使用 [RazerConfig](https://github.com/qimosakuyu/RazerConfig) 自动识别 `0x0078`（PMW3389）并开放角度微调、防休眠、直线修正与 LOD 控制。
-4. 回滚说明：运行生成的回滚包可写入离线校验一致的原厂代码段；实际硬件是否允许降级恢复尚未经真机验证，刷写风险自担。
+3. 配套驱动：RazerConfig 源码包含 `0x0078`（PMW3389）设备分支与相关设置页；实体设备自动识别、寄存器访问和各选项可用性均为 `NOT VERIFIED`。
+4. 回滚说明：生成的回滚文件仅为离线候选；设备是否接受、是否能够降级及恢复结果均未验证。**不要运行候选 EXE 或连接设备刷写/恢复。**
