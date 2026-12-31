@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+from output_guard import create_owned_temp, cleanup_owned_temp
 
 HERE = Path(__file__).resolve().parent
 
@@ -340,7 +341,12 @@ def _calc_pe_checksum(data: bytes) -> int:
 
 
 def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gate_ver: str) -> dict:
-    assert official_exe.is_file() and official_exe.resolve() != output_exe.resolve()
+    if output_exe.exists():
+        raise FileExistsError(f"Output already exists; choose a new path to preserve the existing artifact: {output_exe}")
+    if not official_exe.is_file():
+        raise FileNotFoundError(f"Official input not found: {official_exe}")
+    if official_exe.resolve() == output_exe.resolve():
+        raise ValueError(f"Output path must not be the same file as official input: {output_exe}")
     raw = official_exe.read_bytes()
     if raw[ZIP_START_OFFSET : ZIP_START_OFFSET + 4] != b"PK\x03\x04":
         raise ValueError("SFX ZIP start signature mismatch")
@@ -374,9 +380,9 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
     struct.pack_into("<I", final_exe, csum_off, _calc_pe_checksum(final_exe))
 
     output_exe.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = output_exe.with_name(f".{output_exe.name}.{os.getpid()}.tmp")
+    tmp_out, tmp_stream, tmp_identity = create_owned_temp(output_exe)
     try:
-        with open(tmp_out, "wb") as f:
+        with tmp_stream as f:
             f.write(final_exe)
             f.flush()
             os.fsync(f.fileno())
@@ -393,10 +399,11 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
         rb_fw = decode_ihex(rb_ent, "DevFWLine")
         expected_fw = off_fw if fw_target is None else fw_target
         assert rb_fw == expected_fw
-        tmp_out.replace(output_exe)
+        # Atomically install without replacing an existing candidate (same-directory hard link).
+        os.link(tmp_out, output_exe)
+        tmp_out.unlink()
     finally:
-        if os.path.lexists(tmp_out):
-            tmp_out.unlink()
+        cleanup_owned_temp(tmp_out, tmp_identity)
     return {
         "path": str(output_exe), "size": len(rb),
         "sha256": hashlib.sha256(rb).hexdigest(),

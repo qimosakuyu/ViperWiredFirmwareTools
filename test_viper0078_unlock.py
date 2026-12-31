@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 from unicorn import UC_ARCH_ARM, UC_HOOK_CODE, UC_MODE_MCLASS, UC_MODE_THUMB, Uc
@@ -88,7 +89,22 @@ class Viper0078Harness:
         return bytes(self.uc.mem_read(PKT_BUF, 90))
 
 
+def test_build_refuses_existing_output() -> None:
+    with tempfile.TemporaryDirectory() as td:
+        output = Path(td) / "existing.exe"
+        sentinel = b"preserve-this-existing-artifact"
+        output.write_bytes(sentinel)
+        try:
+            bv.build_sfx(Path(td) / "missing-official.exe", output, None, "1.99.00")
+        except FileExistsError:
+            pass
+        else:
+            raise AssertionError("build_sfx must refuse an existing output path")
+        assert output.read_bytes() == sentinel, "existing output was modified"
+
+
 def run_all() -> None:
+    test_build_refuses_existing_output()
     stock = load_stock()
     patched, meta = bv.build_unlock_image(stock)
     passed = 0
