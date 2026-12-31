@@ -401,7 +401,6 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
         assert rb_fw == expected_fw
         # Atomically install without replacing an existing candidate (same-directory hard link).
         os.link(tmp_out, output_exe)
-        tmp_out.unlink()
     finally:
         cleanup_owned_temp(tmp_out, tmp_identity)
     return {
