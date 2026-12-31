@@ -43,7 +43,7 @@ python build_viper0078_unlock.py --official "path\to\Viper_Mouse_FirmwareUpdater
 
 ## 配套驱动 / Companion Driver
 
-- **配套轻量驱动**：刷写完成后请使用 [RazerConfig](https://github.com/qimosakuyu/RazerConfig)（刷新后自动识别初代毒蝰 PMW3389 `0x0078` 并开放对应底层选项）；操作前请完全退出雷云（Razer Synapse）。
+- **配套轻量驱动源码**：RazerConfig 源码包含 PMW3389（PID `0x0078`）设备分支；实体设备自动识别、刷写后兼容性和底层选项可用性均为 `NOT VERIFIED`。不要据此运行固件候选或连接设备刷写。
 
 ## 验证状态与使用边界 / Verification Status & Usage Boundary
 
