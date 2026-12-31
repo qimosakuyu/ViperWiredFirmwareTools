@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import io
 import os
 import re
@@ -20,7 +21,7 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
-from output_guard import create_owned_temp, cleanup_owned_temp
+from output_guard import create_owned_temp, cleanup_owned_temp, publish_verified_outputs
 
 HERE = Path(__file__).resolve().parent
 
@@ -412,6 +413,26 @@ def build_sfx(official_exe: Path, output_exe: Path, fw_target: bytes | None, gat
     }
 
 
+
+def publish_output_pair(staged_paths: list[Path], final_paths: list[Path], marker_path: Path) -> None:
+    records = []
+    expected = {}
+    for path in staged_paths:
+        raw = path.read_bytes()
+        record = {"name": path.name, "size_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+        records.append(record)
+        expected[path.name] = (len(raw), record["sha256"])
+    marker_bytes = (json.dumps({"status": "VERIFIED_COMPLETE", "artifacts": records},
+                               ensure_ascii=False, indent=2) + "\\n").encode("utf-8")
+
+    def verify(path: Path) -> None:
+        raw = path.read_bytes()
+        size, digest = expected[path.name]
+        if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+            raise RuntimeError("Output-set readback mismatch: " + str(path))
+
+    publish_verified_outputs(staged_paths, final_paths, marker_path, marker_bytes, verify)
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build Viper Wired (0078) PMW3389 0B:86 Unlock + Rollback EXEs")
     ap.add_argument("--official", required=True, help="Path to stock Viper_Mouse_FirmwareUpdater_v1.07.01_r1.exe")
@@ -424,10 +445,18 @@ def main() -> None:
     patched_fw, meta = build_unlock_image(stock_fw)
     print("BUILD META:", meta)
 
+    out_dir.mkdir(parents=True, exist_ok=True)
     out_u = out_dir / f"ViperWired_0078_Unlock_v{UPGRADE_GATE_VER}.exe"
     out_r = out_dir / f"ViperWired_0078_Rollback_v{STOCK_VER}.exe"
-    print("UNLOCK  :", build_sfx(official_exe, out_u, patched_fw, UPGRADE_GATE_VER))
-    print("ROLLBACK:", build_sfx(official_exe, out_r, None, ROLLBACK_GATE_VER))
+    with tempfile.TemporaryDirectory(prefix=".r3-viper0078-", dir=out_dir) as stage_dir:
+        stage = Path(stage_dir)
+        staged_u, staged_r = stage / out_u.name, stage / out_r.name
+        r_unlock = build_sfx(official_exe, staged_u, patched_fw, UPGRADE_GATE_VER)
+        r_roll = build_sfx(official_exe, staged_r, None, ROLLBACK_GATE_VER)
+        publish_output_pair([staged_u, staged_r], [out_u, out_r],
+                             out_dir / f"{out_u.stem}-build-complete.json")
+    print("UNLOCK  :", r_unlock)
+    print("ROLLBACK:", r_roll)
     print("VIPER0078_UNLOCK_EXE_VERIFIED_OK")
 
 
